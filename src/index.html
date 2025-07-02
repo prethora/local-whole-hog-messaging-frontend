@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport"
+        content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+
+    <title>Wholehog Messaging Area</title>
+    <script>
+        document.addEventListener("mouseover", () => {
+            window.parent.postMessage("disable-scroll", window.origin);
+        });
+
+        document.addEventListener("mouseout", () => {
+            window.parent.postMessage("enable-scroll", window.origin);
+        });
+    </script>
+</head>
+
+<body>
+    <div id="root"></div>
+</body>
+
+</html>
