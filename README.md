@@ -30,6 +30,12 @@ A webpack-based React application intended for embedding inside the [`whole-hog-
 
 ## Development
 
+Install dependencies:
+
+```bash
+npm install
+```
+
 Start the development server and API proxy:
 
 ```bash
