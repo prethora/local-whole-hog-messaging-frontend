@@ -1,6 +1,6 @@
 # whole-hog-messaging-frontend
 
-A webpack-based React application intended for embedding inside the [`whole-hog-messaging`](https://github.com/your-org/whole-hog-messaging) WordPress plugin. This repository builds the app and automates copying the output into the plugin repo.
+A webpack-based React application intended for embedding inside the [`whole-hog-messaging`](https://github.com/smplejohn/whole-hog-messaging) WordPress plugin. This repository builds the app and automates copying the output into the plugin repo.
 
 ---
 
