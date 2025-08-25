@@ -33,7 +33,6 @@ export class FirebaseSubscriptionService {
         }
         this.permissionsAlreadyRequested = true;
         PushNotifications.addListener('registration', (data) => {
-            console.log("registration", data);
         });
         PushNotifications.addListener(
             'pushNotificationReceived',
@@ -45,19 +44,18 @@ export class FirebaseSubscriptionService {
             'pushNotificationActionPerformed',
             async (action: ActionPerformed) => {
                 const messageRecord = libMisc.safeJsonParse(action.notification.data?.message || "{}");
-                console.log("received message before validate", messageRecord);
                 if (action.actionId === "tap" && isMessageRecord(messageRecord)) {
-                    console.log("received message validated", messageRecord);
                     await serviceSync.processMessage({
                         type: "new_records",
                         action: [],
                         conv: [],
                         msg: [messageRecord],
+                        location: [],
+                        trailer: [],
                     });
                     serviceSync.selectConversation(messageRecord.conv_id);
-                    serviceSync.closeAccountPanel();
+                    serviceSync.closeAllPanels();
                 }
-                console.log('action ' + JSON.stringify(action));
             }
         );
 
@@ -65,7 +63,6 @@ export class FirebaseSubscriptionService {
         await PushNotifications.register();
 
         const token = await FCM.getToken();
-        console.log("token", token);
     }
 
     /**

@@ -15,8 +15,8 @@ export type MessagingConversationsColumnProps = {
 export default function MessagingConversationsColumn({ }: MessagingConversationsColumnProps) {
     const { ref: scrollDivRef, scrollTop, scrollTo } = useTrackScrollTop();
 
-    const handlerAvatarClick = useCallback(() => {
-        serviceSync.openAccountPanel();
+    const handlerSideBarClick = useCallback(() => {
+        serviceSync.openSideBar();
     }, []);
 
     return (
@@ -24,8 +24,8 @@ export default function MessagingConversationsColumn({ }: MessagingConversations
             <div className="basis-[82px] md:basis-[70px] flex items-center">
                 <div className="md:hidden items-center mr-[-12px] pl-[22px]">
                     <div className="relative">
-                        <AvatarIcon size={40} />
-                        <EventPane onClick={handlerAvatarClick} />
+                        <Icon className="relative top-[1px]" name="bx-menu" size="32px" color="#666" />
+                        <EventPane overlapX={7} onClick={handlerSideBarClick} />
                     </div>
                 </div>
                 <MessagingSearch />

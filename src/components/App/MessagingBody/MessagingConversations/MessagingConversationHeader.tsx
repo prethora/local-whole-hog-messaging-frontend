@@ -17,15 +17,24 @@ export default function MessagingConversationHeader({ header: { id, name, lastMe
     const [selectedConversation] = useAtom(serviceSync.atomSelectedConversation);
 
     let showDraft = false;
-    let draftText = serviceSync.getDraft(id).text.trim();
-    let draftMediaBlobIds = serviceSync.getDraft(id).mediaBlobIds;
+    const { text: draftText, mediaBlobIds: draftMediaBlobIds, attachedUnitId: draftAttachedUnitId } = serviceSync.getDraft(id);
+    const trimmedDraftText = (draftText || "").trim();
 
-    if ((id !== selectedConversation || libMisc.isMobileApp()) && (draftText !== "" || draftMediaBlobIds.length > 0)) {
-        lastMessage = draftText || ((draftMediaBlobIds.length > 1) ? "(images)" : "(image)");
+    if ((id !== selectedConversation || libMisc.isMobileApp()) && (trimmedDraftText !== "" || draftMediaBlobIds.length > 0 || !!draftAttachedUnitId)) {
+        if (trimmedDraftText) {
+            lastMessage = trimmedDraftText;
+        } else if (draftMediaBlobIds.length > 0) {
+            lastMessage = (draftMediaBlobIds.length > 1) ? "(images)" : "(image)";
+        } else { // must be attachedUnitId
+            lastMessage = "(unit)";
+        }
         showDraft = true;
     }
     else {
         lastMessage = lastMessage || "(image)";
+        if (/\s*\[unit:[^\]]+]/.test(lastMessage)) {
+            lastMessage = "(unit)";
+        }
     }
 
     return (

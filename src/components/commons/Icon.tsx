@@ -25,7 +25,7 @@ const Icon: React.FC<IconProps> = ({ name, size = "24px", color = "", className 
             top: `${-activeExpandY}px`,
             bottom: `${-activeExpandY}px`,
         }}></div>
-        <i className={`bx ${name} ${className}`} style={{ ...style, ...((size !== "") ? { fontSize: size } : {}), color }} onClick={(e) => { if (!disabled) onClick?.(e) }} />
+        <i className={`bx ${name} ${className}`} style={{ ...style, ...((size !== "") ? { fontSize: size } : {}), ...((color !== "") ? { color } : {}) }} onClick={(e) => { if (!disabled) onClick?.(e) }} />
     </div>;
 };
 

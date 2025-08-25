@@ -1,4 +1,4 @@
-import { ConversationRecord, MessageRecord } from "../services/sync.types";
+import { ConversationRecord, LocationRecord, MessageRecord, TrailerRecord } from "../services/sync.types";
 import { MediaBlobUrl } from "../types";
 
 export type FastDataMessages = {
@@ -13,6 +13,7 @@ export type FastDataDrafts = {
     [conv_id: string]: {
         text: string;
         mediaBlobIds: number[];
+        attachedUnitId?: string;
     };
 };
 
@@ -49,4 +50,12 @@ export type FastDataConversationCategories = {
 
 export type FastDataUserCategorySubscriptions = {
     [user_id: string]: string[]; // list of category_ids
+};
+
+export type FastDataTrailers = {
+    [trailer_id: string]: TrailerRecord;
+};
+
+export type FastDataLocations = {
+    [location_id: string]: LocationRecord;
 };

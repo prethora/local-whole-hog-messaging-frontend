@@ -1,7 +1,6 @@
 import { atom, createStore } from "jotai";
-import { unwrap } from 'jotai/utils'
 import { libMisc } from "../lib/misc";
-import { ActionDirective, ActionRecord, MessageRecord, SyncDraftStore, SyncStore } from "./sync.types";
+import { ActionDirective, ActionRecord, CreateEditUnitPopupStateAtom, LocationRecord, MessageRecord, PhotoRecord, Proxies, SyncDraftStore, SyncStore, TrailerCreationData, TrailerRecord, TrailerOptions } from "./sync.types";
 import { libSdk } from "../lib/sdk";
 import { UpdateStreamMessage } from "../lib/sdk.types";
 import { ConversationHeader, ThreadMessage } from "../types";
@@ -9,7 +8,6 @@ import { MessagingThreadLoadOlderMessagesResponse } from "../components/App/Mess
 import FlexSearch from "flexsearch";
 import { LockMechanism } from "../lib/lock-mechanism";
 import { WHMessagingDB } from "../lib/db";
-import Dexie from "dexie";
 import { FastData } from "../lib/fast-data";
 import { FastDataCategoriesMap, FastDataMessages } from "../lib/fast-data.types";
 import { MinWait } from "../lib/min-wait";
@@ -17,11 +15,11 @@ import { MediaQueueProcessor } from "../lib/media-queue-processor";
 import { MessagingThreadFailedActionMenuAtom } from "../components/App/MessagingBody/MessagingThreadFailedActionMenu.types";
 import { MessagingThreadViewImageMediaAtom } from "../components/App/MessagingBody/MessagingThread/MessagingThreadViewImageMedia.types";
 import { BackgroundQueueProcessor } from "../lib/background-queue-processor";
-import { BackgroundRequest } from "../lib/background-queue.types";
 import { FirebaseSubscriptionService } from './firebase-subscription.service';
 import uuid4 from "uuid4";
 import { Capacitor } from "@capacitor/core";
 import { SplashScreen } from "@capacitor/splash-screen";
+import { ConfirmationModalState, ProcessingPopupState, SelectListPopupState } from "../components/commons/commons.types";
 
 export const atomStore = createStore();
 const SCROLL_FROM_BOTTOM_THRESHOLD_TO_FORCE_SCROLL_DOWN = 30;
@@ -82,8 +80,33 @@ export const getAuthInfo = (): AuthInfo => {
     return authInfoInstance;
 };
 
-class SyncService {
+export type EditUnitPhotosPopupState = {
+    initialState: {
+        photos: PhotoRecord[];
+        featured_product_image: string;
+    };
+    onDone: (newState: { photos: PhotoRecord[], featured_product_image: string }) => void;
+} | null;
+
+export type AddUnitMethodPopupState = { onAiDecode: () => void; onManual: () => void; } | null;
+
+export type ImageSourceSelectionPopupState = {
+    onCamera: () => void;
+    onGallery: () => void;
+    onCancel: () => void;
+    multi: boolean;
+    recommendLandscape?: boolean;
+} | null;
+
+class SyncService { // ... (rest of the class is the same until processMessage)
     flexIndex = new FlexSearch.Document<{ id: string; text: string }>({
+        document: {
+            id: "id",
+            index: ["text"]
+        },
+        tokenize: "forward"
+    });
+    trailerFlexIndex = new FlexSearch.Document<{ id: string; text: string }>({
         document: {
             id: "id",
             index: ["text"]
@@ -98,8 +121,11 @@ class SyncService {
     backgroundQueueProcessor: BackgroundQueueProcessor;
     firebaseSubscriptionService: FirebaseSubscriptionService;
     private savedDomainHash?: string;
+    private pendingMediaUrlResolvers: Map<string, ((url: string) => void)[]> = new Map();
     openThreadScrollFromBottom = 0;
     selectConversationTappedOnce = false;
+    private onUnitSelectCallback?: (trailerId: string) => void;
+    private preSelectionPanel: "messages" | "units" | "social" | "account" = "messages";
     atomAppLoaded = atom(false);
     atomLoadingMessagesProgress = atom(0);
     atomLoadingMessagesTotal = atom(0);
@@ -192,9 +218,26 @@ class SyncService {
         get(this.atomCurrentConversationCategoryCounter);
         return this.getConversationCategory(selectedConversationId);
     })
-    atomAccountPanelOpen = atom(false);
     atomCategories = atom<FastDataCategoriesMap>({});
     atomUserCategories = atom<{ [categoryId: string]: boolean }>({});
+    atomSideBarOpen = atom(false);
+    atomOpenedPanel = atom<"messages" | "units" | "social" | "account">("messages");
+    atomTrailers = atom<TrailerRecord[]>([]);
+    atomLocations = atom<LocationRecord[]>([]);
+    atomUnitSelectionMode = atom(false);
+    atomUnitSearchActive = atom(false);
+    atomUnitSearchFilter = atom("");
+    atomViewUnitPopupId = atom("");
+    atomViewUnitImagesPopupId = atom("");
+    atomTrailerOptions = atom<TrailerOptions>({ status: {}, trailer_make: {}, trailer_type: {} });
+    atomProxies = atom<Proxies>({});
+    atomCreateEditUnitPopupState = atom<CreateEditUnitPopupStateAtom>(null);
+    atomEditUnitPhotosPopupState = atom<EditUnitPhotosPopupState>(null);
+    atomSelectListPopupState = atom<SelectListPopupState | null>(null);
+    atomConfirmationModalState = atom<ConfirmationModalState | null>(null);
+    atomProcessingPopupState = atom<ProcessingPopupState<any> | null>(null);
+    atomAddUnitMethodPopupState = atom<AddUnitMethodPopupState | null>(null);
+    atomImageSourceSelectionPopupState = atom<ImageSourceSelectionPopupState | null>(null);
 
     constructor(public db: WHMessagingDB) {
         this.mediaQueueProcessor = new MediaQueueProcessor();
@@ -204,6 +247,7 @@ class SyncService {
             // await this.db.reset();
 
             await this.loadIndexFromDb();
+            await this.loadTrailerIndexFromDb();
             await this.start();
         })();
     }
@@ -280,6 +324,13 @@ class SyncService {
         }
     }
 
+    async loadTrailerIndexFromDb() {
+        this.trailerFlexIndex.clear();
+        for (const { key, data } of await this.db.flex_trailers_meta.toArray()) {
+            this.trailerFlexIndex.import(key, data);
+        }
+    }
+
     async saveIndexToDb() {
         await this.db.flexMeta.clear();
         const entries: { key: string, data: string }[] = [];
@@ -291,21 +342,32 @@ class SyncService {
         }
     }
 
-    async updateDraft(text: string, mediaBlobIds: number[]) {
+    async saveTrailerIndexToDb() {
+        await this.db.flex_trailers_meta.clear();
+        const entries: { key: string, data: string }[] = [];
+        this.trailerFlexIndex.export((key, data) => {
+            entries.push({ key, data });
+        });
+        for (const { key, data } of entries) {
+            await this.db.flex_trailers_meta.put({ key, data });
+        }
+    }
+
+    async updateDraft(text: string, mediaBlobIds: number[], attachedUnitId?: string) {
         const conv_id = atomStore.get(this.atomSelectedConversation);
         const currentConversation = this.fastData.getConversation(conv_id);
         if (!currentConversation) {
             console.error(`error: count not update draft, conv_id: ${conv_id} not found`);
             return;
         }
-        await this.fastData.updateDraft(conv_id, text, mediaBlobIds);
+        await this.fastData.updateDraft(conv_id, text, mediaBlobIds, attachedUnitId);
     }
 
     getDraft(conv_id = "") {
         if (conv_id === "") {
             conv_id = atomStore.get(this.atomSelectedConversation);
         }
-        return this.fastData.getDraft(conv_id) || { text: "", mediaBlobIds: [] };
+        return this.fastData.getDraft(conv_id) || { text: "", mediaBlobIds: [], attachedUnitId: "" };
     }
 
     getDraftMediaBlob(id: number) {
@@ -354,6 +416,15 @@ class SyncService {
             }
         }
 
+        const blobUrl = await this.fastData.addMediaBlobUrlFromDb(url);
+        if (blobUrl) {
+            const resolvers = this.pendingMediaUrlResolvers.get(url);
+            if (resolvers) {
+                resolvers.forEach(resolve => resolve(blobUrl));
+                this.pendingMediaUrlResolvers.delete(url);
+            }
+        }
+
         await this.saveIndexToDb();
         for (const conv_id of Object.keys(updatedConvIds)) {
             await this.fastData.reloadMessages(conv_id);
@@ -377,6 +448,14 @@ class SyncService {
             atomStore.set(this.atomMessageThreadKeyCounter, (x) => x + 1);
             this.closeOverlays();
         }
+    }
+
+    public getFeaturedImageUrl(trailer: Partial<TrailerRecord>): string {
+        if (!trailer || !trailer.featured_product_image || !trailer.photos) {
+            return '';
+        }
+        const featuredPhoto = trailer.photos.find(p => p.id === trailer.featured_product_image);
+        return featuredPhoto?.url ?? '';
     }
 
     async processMessage(message: UpdateStreamMessage, isBeforeAppLoaded = false) {
@@ -406,6 +485,8 @@ class SyncService {
                 await this.db.meta.put({ key: "latestConversationId", value: message.latestConversationId });
                 await this.db.meta.put({ key: "latestMessageId", value: message.latestMessageId });
                 await this.db.meta.put({ key: "latestActionId", value: message.latestActionId });
+                await this.db.meta.put({ key: "latestTrailerId", value: message.latestTrailerId });
+                await this.db.meta.put({ key: "latestLocationId", value: message.latestLocationId });
             }
             else if (message.type === "new_records") {
                 let shouldReloadConversations = false;
@@ -418,6 +499,30 @@ class SyncService {
                         text: `${first_name} ${last_name}`,
                     });
                 }
+
+                for (const trailerItem of message.trailer) {
+                    await this.db.trailers.put(trailerItem);
+                    this.trailerFlexIndex.add({
+                        id: `trailer:${trailerItem.id}`,
+                        text: `${trailerItem.title} ${trailerItem.content}`,
+                    });
+
+                    const photoUrls = new Set<string>();
+                    const featuredUrl = this.getFeaturedImageUrl(trailerItem);
+                    if (featuredUrl) {
+                        photoUrls.add(featuredUrl);
+                    }
+                    trailerItem.photos.forEach(photo => photoUrls.add(photo.url));
+
+                    photoUrls.forEach(url => {
+                        this.mediaQueueProcessor.queue(url);
+                    });
+                }
+                for (const locationItem of message.location) {
+                    console.log("// LOCATIONS-DEBUG: Putting location into DB", locationItem);
+                    await this.db.locations.put(locationItem);
+                }
+
                 let newMessageAddedToOpenWindow = false;
                 const currentSelectedConversationId = atomStore.get(this.atomSelectedConversation);
                 const updatedConvIds: { [conv_id: string]: boolean } = {};
@@ -471,6 +576,20 @@ class SyncService {
                     this.updateCategoriesAtom();
                 }
 
+                if (message.trailer_options && typeof message.trailer_options_hash === 'string') {
+                    await this.db.meta.put({ key: "trailerOptions", value: message.trailer_options });
+                    await this.db.meta.put({ key: "trailerOptionsHash", value: message.trailer_options_hash });
+                    await this.fastData.reloadTrailerOptions();
+                    this.updateTrailerOptionsAtom();
+                }
+
+                if (message.proxies && typeof message.proxies_list_hash === 'string') {
+                    await this.db.meta.put({ key: "proxies", value: message.proxies });
+                    await this.db.meta.put({ key: "proxiesListHash", value: message.proxies_list_hash });
+                    await this.fastData.reloadProxies();
+                    this.updateProxiesAtom();
+                }
+
                 const leftOverActions: ActionRecord[] = [];
                 let shouldUpdateNameChangeCounter = false;
                 let shouldUpdateUserCategoriesAtom = false;
@@ -514,6 +633,15 @@ class SyncService {
                             shouldUpdateUserCategoriesAtom = true;
                         });
                     }
+                    else if (actionDirective?.type === "trailer_update") {
+                        console.log("trailer_update", actionDirective);
+                        const { trailer_id, delta } = actionDirective;
+                        const existingTrailer = await this.db.trailers.get(trailer_id);
+                        if (existingTrailer) {
+                            const updatedTrailer = { ...existingTrailer, ...delta };
+                            await this.db.trailers.put(updatedTrailer);
+                        }
+                    }
                 }
                 await this.db.pendingActions.clear();
                 const twentyFourHoursAgo = Date.now() - (24 * 60 * 60 * 1000);
@@ -523,6 +651,7 @@ class SyncService {
                     }
                 }
                 await this.saveIndexToDb();
+                await this.saveTrailerIndexToDb();
 
                 for (const conv_id of Object.keys(updatedConvIds)) {
                     await this.fastData.reloadMessages(conv_id);
@@ -531,6 +660,11 @@ class SyncService {
                 if (shouldReloadConversations) {
                     await this.fastData.reloadConversations();
                 }
+                await this.fastData.reloadTrailers();
+                console.log("// LOCATIONS-DEBUG: Calling fastData.reloadLocations() after processing new records");
+                await this.fastData.reloadLocations();
+                this.updateTrailersAtom();
+                this.updateLocationsAtom();
                 if (shouldUpdateNameChangeCounter) {
                     atomStore.set(this.atomNameChangeCounter, x => x + 1);
                 }
@@ -547,18 +681,26 @@ class SyncService {
         const minWait = new MinWait(500);
         await this.fastData.initialLoad();
         this.updateAllMessagesAtom();
+        this.updateTrailerOptionsAtom();
+        this.updateProxiesAtom();
         if (!await this.db.meta.get("latestConversationId")) {
             this.splashScreenDeclareDirective("loading");
             await this.db.meta.put({ key: "latestConversationId", value: "0" });
             await this.db.meta.put({ key: "latestMessageId", value: "0" });
             await this.db.meta.put({ key: "latestActionId", value: "0" });
+            await this.db.meta.put({ key: "latestTrailerId", value: "0" });
+            await this.db.meta.put({ key: "latestLocationId", value: "0" });
             await this.db.meta.put({ key: "categories", value: {} });
             await this.db.meta.put({ key: "categoryListHash", value: "" });
+            await this.db.meta.put({ key: "trailerOptions", value: {} });
+            await this.db.meta.put({ key: "trailerOptionsHash", value: "" });
+            await this.db.meta.put({ key: "proxies", value: {} });
+            await this.db.meta.put({ key: "proxiesListHash", value: "" });
             const uuid = uuid4();
             const deviceId = await libMisc.sha256(uuid, 16);
             await this.db.meta.put({ key: "deviceId", value: deviceId });
             await this.fastData.reloadDeviceId();
-            for await (const message of libSdk.update("0", "0", "0", "", true)) {
+            for await (const message of libSdk.update("0", "0", "0", "0", "0", "", "", "", true)) {
                 await this.processMessage(message, true);
             }
             for await (const { progress, total } of this.mediaQueueProcessor.waitForQueueToClear()) {
@@ -573,6 +715,8 @@ class SyncService {
         }
         this.updateCategoriesAtom();
         this.updateUserCategoriesAtom();
+        this.updateTrailersAtom();
+        this.updateLocationsAtom();
         await minWait.wait();
         this.mediaQueueProcessor.process();
         this.backgroundQueueProcessor.process(); // Start background queue processing
@@ -581,8 +725,12 @@ class SyncService {
         const latestConversationId: string = (await this.db.meta.get("latestConversationId"))?.value || "0";
         const latestMessageId: string = (await this.db.meta.get("latestMessageId"))?.value || "0";
         const latestActionId: string = (await this.db.meta.get("latestActionId"))?.value || "0";
+        const latestTrailerId: string = (await this.db.meta.get("latestTrailerId"))?.value || "0";
+        const latestLocationId: string = (await this.db.meta.get("latestLocationId"))?.value || "0";
         const categoryListHash: string = (await this.db.meta.get("categoryListHash"))?.value || "";
-        for await (const message of libSdk.update(latestConversationId, latestMessageId, latestActionId, categoryListHash)) {
+        const trailerOptionsHash: string = (await this.db.meta.get("trailerOptionsHash"))?.value || "";
+        const proxiesListHash: string = (await this.db.meta.get("proxiesListHash"))?.value || "";
+        for await (const message of libSdk.update(latestConversationId, latestMessageId, latestActionId, latestTrailerId, latestLocationId, categoryListHash, trailerOptionsHash, proxiesListHash)) {
             await this.processMessage(message);
         }
     }
@@ -616,6 +764,26 @@ class SyncService {
         if (newMessageAddedToOpenWindow && this.openThreadScrollFromBottom <= SCROLL_FROM_BOTTOM_THRESHOLD_TO_FORCE_SCROLL_DOWN) {
             atomStore.set(this.atomMessageThreadScrollToBottomCounter, (x) => x + 1);
         }
+    }
+
+    private updateTrailersAtom() {
+        const trailersArray = Object.values(this.fastData.getTrailers()).filter(x => x.post_status === "publish");
+        trailersArray.sort((a, b) => b.timestamp - a.timestamp);
+        atomStore.set(this.atomTrailers, trailersArray);
+    }
+
+    private updateLocationsAtom() {
+        const locationsArray = Object.values(this.fastData.getLocations());
+        locationsArray.sort((a, b) => a.title.localeCompare(b.title));
+        atomStore.set(this.atomLocations, locationsArray);
+    }
+
+    private updateTrailerOptionsAtom() {
+        atomStore.set(this.atomTrailerOptions, this.fastData.getTrailerOptions());
+    }
+
+    private updateProxiesAtom() {
+        atomStore.set(this.atomProxies, this.fastData.getProxies());
     }
 
     public trackOpenThreadScrollFromBottom(scrollFromBottom: number) {
@@ -724,6 +892,75 @@ class SyncService {
         }).then(() => { }); // deliberately not awaiting.
     }
 
+    public async createTrailer(trailerData: TrailerCreationData): Promise<string | null> {
+        const result = await libSdk.createTrailer(trailerData);
+        if (!result) {
+            return null;
+        }
+
+        const newTrailerRecord: TrailerRecord = {
+            ...trailerData,
+            id: String(result.trailer_id),
+            timestamp: Date.now(),
+        };
+
+        await this.db.trailers.put(newTrailerRecord);
+
+        this.trailerFlexIndex.add({
+            id: `trailer:${newTrailerRecord.id}`,
+            text: `${newTrailerRecord.title} ${newTrailerRecord.content}`,
+        });
+
+        await this.fastData.reloadTrailers();
+        this.updateTrailersAtom();
+
+        return newTrailerRecord.id;
+    }
+
+    public async updateTrailer(trailerId: string, delta: Partial<TrailerRecord>): Promise<boolean> {
+        const success = await libSdk.updateTrailer(trailerId, delta);
+        if (!success) {
+            return false;
+        }
+
+        const existingTrailer = await this.db.trailers.get(trailerId);
+        if (!existingTrailer) {
+            return false;
+        }
+
+        const updatedTrailer = { ...existingTrailer, ...delta };
+        await this.db.trailers.put(updatedTrailer);
+
+        this.trailerFlexIndex.update({
+            id: `trailer:${updatedTrailer.id}`,
+            text: `${updatedTrailer.title} ${updatedTrailer.content}`,
+        });
+
+        await this.fastData.reloadTrailers();
+        this.updateTrailersAtom();
+
+        return true;
+    }
+
+    public async deleteTrailer(trailerId: string): Promise<boolean> {
+        return await this.updateTrailer(trailerId, { post_status: 'trash' });
+    }
+
+    public getBlobUrlForRelativeUrl(relativeUrl: string): Promise<string> {
+        this.mediaQueueProcessor.queue(relativeUrl);
+
+        const mediaBlobUrl = this.fastData.getMediaBlobUrl(relativeUrl);
+        if (mediaBlobUrl) {
+            return Promise.resolve(mediaBlobUrl.blobUrl);
+        }
+
+        return new Promise((resolve) => {
+            const resolvers = this.pendingMediaUrlResolvers.get(relativeUrl) || [];
+            resolvers.push(resolve);
+            this.pendingMediaUrlResolvers.set(relativeUrl, resolvers);
+        });
+    }
+
     public getConversationCategory(conv_id: string): string {
         return this.fastData.getConversationCategory(conv_id);
     }
@@ -733,7 +970,7 @@ class SyncService {
     }
 
     public async queueSetConversationCategory(convId: string, categoryId: string): Promise<void> {
-        await this.fastData.setConversationCategory(convId, categoryId); // Optimistic local update
+        await this.fastData.setConversationCategory(convId, categoryId);
         await this.backgroundQueueProcessor.queue({
             type: "setConversationCategory",
             convId,
@@ -758,11 +995,54 @@ class SyncService {
     }
 
     openAccountPanel() {
-        atomStore.set(this.atomAccountPanelOpen, true);
+        atomStore.set(this.atomOpenedPanel, "account");
     }
 
-    closeAccountPanel() {
-        atomStore.set(this.atomAccountPanelOpen, false);
+    openSideBar() {
+        atomStore.set(this.atomSideBarOpen, true);
+    }
+
+    closeSideBar() {
+        atomStore.set(this.atomSideBarOpen, false);
+    }
+
+    public clearUnitsPanelSearch() {
+        atomStore.set(this.atomUnitSearchActive, false);
+        atomStore.set(this.atomUnitSearchFilter, "");
+    }
+
+    public openUnitSelectionPanel(onSelect: (trailerId: string) => void) {
+        this.closeSideBar();
+        this.preSelectionPanel = atomStore.get(this.atomOpenedPanel);
+        this.onUnitSelectCallback = onSelect;
+        this.clearUnitsPanelSearch();
+        atomStore.set(this.atomOpenedPanel, "units");
+        atomStore.set(this.atomUnitSelectionMode, true);
+    }
+
+    public closeUnitSelectionPanel(trailerId?: string) {
+        if (trailerId && this.onUnitSelectCallback) {
+            this.onUnitSelectCallback(trailerId);
+        }
+        this.onUnitSelectCallback = undefined;
+        atomStore.set(this.atomUnitSelectionMode, false);
+        atomStore.set(this.atomOpenedPanel, this.preSelectionPanel);
+    }
+
+    public showProcessingPopup<T>(state: ProcessingPopupState<T>) {
+        atomStore.set(this.atomProcessingPopupState, state);
+    }
+
+    public showAddUnitMethodPopup(onAiDecode: () => void, onManual: () => void) {
+        atomStore.set(this.atomAddUnitMethodPopupState, { onAiDecode, onManual });
+    }
+
+    public showImageSourceSelectionPopup(onCamera: () => void, onGallery: () => void, multi: boolean, onCancel: () => void, recommendLandscape = false) {
+        atomStore.set(this.atomImageSourceSelectionPopupState, { onCamera, onGallery, multi, onCancel, recommendLandscape });
+    }
+
+    closeAllPanels() {
+        atomStore.set(this.atomOpenedPanel, "messages");
     }
 
     updateCategoriesAtom() {

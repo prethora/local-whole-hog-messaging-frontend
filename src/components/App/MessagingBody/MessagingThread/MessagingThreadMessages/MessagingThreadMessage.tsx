@@ -5,10 +5,11 @@ import { ThreadMessage } from "../../../../../types";
 import MessagingThreadMessageDateCategoryDisplay from "./MessagingThreadMessage/MessagingThreadMessageDateCategoryDisplay";
 import { useFlash } from "../../../../../lib/hooks/Flash";
 import Icon from "../../../../commons/Icon";
-import { atom, useAtom } from "jotai";
+import { useAtom } from "jotai";
 import LinkifiedText from "../../../../commons/LinkifiedText";
 import { serviceSync } from "../../../../../services/sync.service";
 import HeightOfWidth from "../../../../commons/HeightOfWidth";
+import AttachedUnitBanner from "./MessagingThreadMessage/AttachedUnitBanner";
 
 export type MessagingThreadMessageProps = {
     message: ThreadMessage;
@@ -27,6 +28,18 @@ export default function MessagingThreadMessage({ message: { local_id, message, m
 
     const [_, setFailedActionMenu] = useAtom(serviceSync.atomMessagingThreadFailedActionMenu);
     const [__, setViewImageMedia] = useAtom(serviceSync.atomMessagingThreadViewImageMedia);
+    const [___, setViewUnitPopupId] = useAtom(serviceSync.atomViewUnitPopupId);
+
+    const unitRegex = /^\s*\[unit:([^\]]+)\]/;
+    const match = message.match(unitRegex);
+    const trailerId = match ? match[1] : null;
+    const displayMessage = trailerId ? message.replace(unitRegex, '') : message;
+
+    const handleBannerClick = useCallback(() => {
+        if (trailerId) {
+            setViewUnitPopupId(trailerId);
+        }
+    }, [trailerId, setViewUnitPopupId]);
 
     useEffect(() => {
         const id = timestamp.toString().padStart(20, "0") + "-" + local_id;
@@ -87,7 +100,7 @@ export default function MessagingThreadMessage({ message: { local_id, message, m
                     "bg-gray-100": sending && sendingAnimationFlashOn,
                     "bg-white border-red-300": !sending && failed && !searchHighlight,
                     "bg-blue-200 border-red-300": !sending && failed && searchHighlight,
-                    "w-[350px]": !!media && !!mediaBlobUrl
+                    "w-[350px]": (!!media && !!mediaBlobUrl) || !!trailerId
                 })}>
                     <div className="w-full">
                         {!media && (
@@ -97,7 +110,12 @@ export default function MessagingThreadMessage({ message: { local_id, message, m
                                 ])} style={{
                                     shapeOutside: "inset(calc(100% - 0px) 0 0)"
                                 }}>{timeDisplay}</div>
-                                <div><LinkifiedText text={message} /> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;{timeDisplay.length === 6 ? <>&nbsp;&nbsp;</> : ""}</div>
+                                <div>
+                                    {trailerId && (
+                                        <AttachedUnitBanner trailerId={trailerId} onClick={handleBannerClick} />
+                                    )}
+                                    {displayMessage.trim() !== "" && <><LinkifiedText text={displayMessage} /> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;{timeDisplay.length === 6 ? <>&nbsp;&nbsp;</> : ""}</>}
+                                </div>
                             </>
                         )}
                         {!!media && !!mediaBlobUrl && [".png", ".jpg", ".jpeg", "webp"].some(x => media.endsWith(x)) && (

@@ -1,5 +1,6 @@
 @import url("boxicons/css/boxicons.min.css");
 @import "tailwindcss";
+@config "../tailwind.config.js";
 
 html {
     -webkit-text-size-adjust: 100%;

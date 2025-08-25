@@ -1,4 +1,5 @@
 export type EventPaneProps = {
+    className?: string;
     overlapX?: number;
     overlapY?: number;
     overlapLeft?: number;
@@ -11,6 +12,7 @@ export type EventPaneProps = {
 }
 
 export default function EventPane({
+    className = "",
     overlapAll = 5,
     overlapX = overlapAll,
     overlapY = overlapAll,
@@ -22,7 +24,7 @@ export default function EventPane({
     onClick
 }: EventPaneProps) {
     return (
-        <div className={`absolute bg-transparent ${activeClass}`}
+        <div className={`cursor-pointer absolute bg-transparent ${activeClass} ${className}`}
             style={{
                 left: `${-overlapLeft}px`,
                 right: `${-overlapRight}px`,

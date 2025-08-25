@@ -1,5 +1,6 @@
 import { atomStore, serviceSync } from "../services/sync.service";
-import { FastDataCategoriesMap, FastDataConversationCategories, FastDataConversations, FastDataDraftMediaBlobUrls, FastDataDrafts, FastDataFailedSendingMap as FastDataFailedSendingMap, FastDataMediaBlobUrls, FastDataMessageLoadedTimestamps, FastDataMessages, FastDataMessageToConversation, FastDataUserCategorySubscriptions } from "./fast-data.types";
+import { FastDataCategoriesMap, FastDataConversationCategories, FastDataConversations, FastDataDraftMediaBlobUrls, FastDataDrafts, FastDataFailedSendingMap as FastDataFailedSendingMap, FastDataLocations, FastDataMediaBlobUrls, FastDataMessageLoadedTimestamps, FastDataMessages, FastDataMessageToConversation, FastDataTrailers, FastDataUserCategorySubscriptions } from "./fast-data.types";
+import { Proxies, TrailerOptions } from "../services/sync.types";
 
 const THREAD_MESSAGES_PER_PAGE = 12;
 
@@ -17,6 +18,10 @@ export class FastData {
     private conversationCategories: FastDataConversationCategories = {};
     private userCategorySubscriptions: FastDataUserCategorySubscriptions = {};
     private deviceId: string = "";
+    private trailers: FastDataTrailers = {};
+    private locations: FastDataLocations = {};
+    private trailerOptions: TrailerOptions = { status: {}, trailer_make: {}, trailer_type: {} };
+    private proxies: Proxies = {};
 
     async initialLoad() {
         await this.reloadConversations();
@@ -54,10 +59,11 @@ export class FastData {
                 }
             }
         }
-        for (const { conv_id, text, mediaBlobIds } of await serviceSync.db.drafts.toArray()) {
+        for (const { conv_id, text, mediaBlobIds, attachedUnitId } of await serviceSync.db.drafts.toArray()) {
             this.drafts[conv_id] = {
                 text,
-                mediaBlobIds
+                mediaBlobIds,
+                attachedUnitId
             };
         }
         for (const { id } of await serviceSync.db.failedMessages.toArray()) {
@@ -89,6 +95,20 @@ export class FastData {
                 this.userCategorySubscriptions[sub.user_id].push(sub.category_id);
             }
         }
+
+        this.trailers = {};
+        for (const trailer of await serviceSync.db.trailers.toArray()) {
+            this.trailers[trailer.id] = trailer;
+        }
+
+        this.locations = {};
+        for (const location of await serviceSync.db.locations.toArray()) {
+            this.locations[location.id] = location;
+        }
+        console.log("// LOCATIONS-DEBUG: fastData initialLoad complete", this.locations);
+
+        this.trailerOptions = (await serviceSync.db.meta.get("trailerOptions"))?.value || { status: {}, trailer_make: {}, trailer_type: {} };
+        await this.reloadProxies();
     }
 
     async reloadDeviceId() {
@@ -190,14 +210,15 @@ export class FastData {
         await serviceSync.db.draftMediaBlobs.delete(id);
     }
 
-    async updateDraft(conv_id: string, text: string, mediaBlobIds: number[]) {
+    async updateDraft(conv_id: string, text: string, mediaBlobIds: number[], attachedUnitId?: string) {
         text = text.trim();
-        if (text !== "" || mediaBlobIds.length > 0) {
+        if (text !== "" || mediaBlobIds.length > 0 || (attachedUnitId && attachedUnitId !== "")) {
             this.drafts[conv_id] = {
                 text,
                 mediaBlobIds: [...mediaBlobIds],
+                attachedUnitId,
             };
-            await serviceSync.db.drafts.put({ conv_id, text, mediaBlobIds });
+            await serviceSync.db.drafts.put({ conv_id, text, mediaBlobIds, attachedUnitId });
         }
         else {
             delete this.drafts[conv_id];
@@ -323,5 +344,69 @@ export class FastData {
             fastAction?.();
             await serviceSync.db.user_category_subscriptions.delete([user_id, category_id]);
         }
+    }
+
+    getTrailers() {
+        return this.trailers;
+    }
+
+    getLocations() {
+        console.log("// LOCATIONS-DEBUG: fastData getLocations called", this.locations);
+        return this.locations;
+    }
+
+    getLocationTitleById(id: string): string {
+        const title = this.locations[id]?.title || "";
+        console.log(`// LOCATIONS-DEBUG: fastData getLocationTitleById called for id '${id}', found title: '${title}'`);
+        return title;
+    }
+
+    getTrailerOptions(): TrailerOptions {
+        return this.trailerOptions;
+    }
+
+    async reloadTrailerOptions() {
+        this.trailerOptions = (await serviceSync.db.meta.get("trailerOptions"))?.value || { status: {}, trailer_make: {}, trailer_type: {} };
+    }
+
+    getProxies(): Proxies {
+        return this.proxies;
+    }
+
+    async reloadProxies() {
+        this.proxies = (await serviceSync.db.meta.get("proxies"))?.value || {};
+    }
+
+    async reloadTrailers() {
+        this.trailers = {};
+        for (const trailer of await serviceSync.db.trailers.toArray()) {
+            this.trailers[trailer.id] = trailer;
+        }
+    }
+
+    async reloadLocations() {
+        this.locations = {};
+        for (const location of await serviceSync.db.locations.toArray()) {
+            this.locations[location.id] = location;
+        }
+        console.log("// LOCATIONS-DEBUG: fastData reloadLocations complete", this.locations);
+    }
+
+    async addMediaBlobUrlFromDb(url: string): Promise<string | null> {
+        if (this.mediaBlobUrls[url]) {
+            return this.mediaBlobUrls[url].blobUrl;
+        }
+        const mediaBlob = await serviceSync.db.mediaBlobs.get(url);
+        if (mediaBlob) {
+            const blobUrl = URL.createObjectURL(mediaBlob.blob);
+            this.mediaBlobUrls[url] = {
+                type: mediaBlob.type,
+                url: mediaBlob.url,
+                aspectRatio: mediaBlob.aspectRatio,
+                blobUrl: blobUrl,
+            };
+            return blobUrl;
+        }
+        return null;
     }
 }

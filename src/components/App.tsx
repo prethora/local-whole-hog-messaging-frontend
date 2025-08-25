@@ -10,6 +10,18 @@ import MessagingMessagesBody from "./App/MessagingMessagesBody";
 import { s } from "../lib/styler";
 import { useSingleEffect } from "../lib/hooks/SingleEffect.hook";
 import AccountPanel from "./App/AccountPanel";
+import SideBar from "./App/SideBar";
+import UnitsPanel from "./App/UnitsPanel";
+import SocialPanel from "./App/SocialPanel";
+import ViewUnitPopup from "./App/ViewUnitPopup";
+import ViewUnitImagesPopup from "./App/ViewUnitImagesPopup";
+import CreateEditUnitPopup from "./App/CreateEditUnitPopup";
+import EditUnitPhotosPopup from "./App/EditUnitPhotosPopup";
+import SelectListPopup from "./commons/SelectListPopup";
+import ConfirmationModal from "./commons/ConfirmationModal";
+import ProcessingPopup from "./commons/ProcessingPopup";
+import AddUnitMethodPopup from "./commons/AddUnitMethodPopup";
+import ImageSourceSelectionPopup from "./commons/ImageSourceSelectionPopup";
 
 export default function App() {
     const [appLoaded] = useAtom(serviceSync.atomAppLoaded);
@@ -56,6 +68,18 @@ export default function App() {
                                 <MessagingMessagesBody />
                             </div>
                             <AccountPanel />
+                            <UnitsPanel />
+                            <SocialPanel />
+                            <ViewUnitPopup />
+                            <ViewUnitImagesPopup />
+                            <CreateEditUnitPopup />
+                            <EditUnitPhotosPopup />
+                            <SelectListPopup />
+                            <ConfirmationModal />
+                            <ProcessingPopup />
+                            <AddUnitMethodPopup />
+                            <ImageSourceSelectionPopup />
+                            <SideBar />
                         </div>
                     )}
                     {!appLoaded && (

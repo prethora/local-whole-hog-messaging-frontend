@@ -28,7 +28,6 @@ export default function MessagingThreadViewImageMedia({ }: MessagingThreadViewIm
         libMisc.downloadBlobUrl(mediaBlobUrl!.blobUrl, filename);
         // (async () => {
         //     const { blob } = (await db.mediaBlobs.get(mediaBlobUrl!.url))!;
-        //     console.log(await libSdk.send("37", "", "wud23", { blob, ext: "png" }));
         // })();
     }, [mediaBlobUrl]);
 

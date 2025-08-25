@@ -154,7 +154,7 @@ export default function MessagingThread({ onLoadOlderMessages, messages }: Messa
         ))}
     </div>;
 
-    const { text: draftText, mediaBlobIds: draftMediaBlobIds } = serviceSync.getDraft();
+    const { text: draftText, mediaBlobIds: draftMediaBlobIds, attachedUnitId: draftAttachedUnitId } = serviceSync.getDraft();
 
     return (
         <div className={`flex flex-col h-full`}>
@@ -193,7 +193,7 @@ export default function MessagingThread({ onLoadOlderMessages, messages }: Messa
                 <div className={s("absolute-frame bg-[#f6f6f6] border-t border-gray-300", {
                     "invisible": conversations.length === 0
                 })} style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) / 2)" }}>
-                    <MessagingThreadSender initialText={draftText} initialImageBlobIds={draftMediaBlobIds} onTextAreaLineCountChange={(count) => {
+                    <MessagingThreadSender initialText={draftText} initialImageBlobIds={draftMediaBlobIds} initialAttachedUnitId={draftAttachedUnitId || ""} onTextAreaLineCountChange={(count) => {
                         setCountLines(count);
                     }} />
                 </div>

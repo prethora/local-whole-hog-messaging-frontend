@@ -6,6 +6,8 @@ module.exports = {
     extend: {
       screens: {
         'md': '640px',
+        'sm': '430px',
+        'esm': '380px',
       },
     },
   },

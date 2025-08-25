@@ -52,7 +52,6 @@ export class MediaQueueProcessor {
                 if (toProcess.length > 0) {
                     const generators: (() => Promise<"success" | "unknown" | "failure">)[] = toProcess.map(({ url }) => async () => {
                         try {
-                            // await libMisc.wait(500);                            
                             const blob = await libMisc.downloadBlobFromUrl(`${apiBaseUrl}${url}`);
                             const extension = libMisc.extractExtensionFromUrl(url);
                             const type = ["png", "jpg", "jpeg", "gif", "webp"].some(x => x === extension) ? "image" : "unknown";
